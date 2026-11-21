@@ -1,8 +1,18 @@
-﻿from fastapi import FastAPI
+﻿from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
 
 from app.api import datasets
+from app.database.session import init_db
 
-app = FastAPI(title="DataLens", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="DataLens", version="0.1.0", lifespan=lifespan)
 app.include_router(datasets.router)
 
 

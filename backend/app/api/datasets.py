@@ -1,15 +1,20 @@
 import uuid
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from backend.app.core.config import settings
-from app.data_engine import loader, profiler
+from app.api.schemas import DatasetOut
+from app.core.config import settings
+from app.data_engine import loader
+from app.database.models import Dataset
+from app.database.session import get_db
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
 
-@router.post("/upload", status_code=201)
-async def upload_dataset(file: UploadFile) -> dict:
+@router.post("/upload", response_model=DatasetOut, status_code=201)
+async def upload_dataset(file: UploadFile, db: Session = Depends(get_db)) -> Dataset:
     try:
         safe_name = loader.sanitize_filename(file.filename or "")
         ext = loader.validate_extension(safe_name, settings.allowed_extensions)
@@ -20,7 +25,24 @@ async def upload_dataset(file: UploadFile) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     dataset_id = uuid.uuid4().hex
+    stored = f"{dataset_id}{ext}"
     settings.originals_dir.mkdir(parents=True, exist_ok=True)
-    (settings.originals_dir / f"{dataset_id}{ext}").write_bytes(data)
+    (settings.originals_dir / stored).write_bytes(data)
 
-    return {"id": dataset_id, "filename": safe_name, "profile": profiler.profile_dataframe(df)}
+    ds = Dataset(
+        id=dataset_id,
+        original_filename=safe_name,
+        stored_filename=stored,
+        file_type=ext.lstrip("."),
+        size_bytes=len(data),
+        n_rows=df.shape[0],
+        n_columns=df.shape[1],
+    )
+    db.add(ds)
+    db.commit()
+    return ds
+
+
+@router.get("", response_model=list[DatasetOut])
+def list_datasets(db: Session = Depends(get_db)) -> list[Dataset]:
+    return list(db.scalars(select(Dataset).order_by(Dataset.uploaded_at.desc())))
