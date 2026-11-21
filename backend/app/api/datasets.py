@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, UploadFile
 
-from app.core.config import settings
+from backend.app.core.config import settings
 from app.data_engine import loader, profiler
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])

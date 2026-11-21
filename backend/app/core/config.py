@@ -10,6 +10,7 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 25
     originals_dir: Path = BACKEND_DIR / "storage" / "originals"
+    database_url: str = f"sqlite:///{BACKEND_DIR / 'storage' / 'datalens.db'}"
     allowed_extensions: tuple[str, ...] = (".csv", ".xlsx")
 
     @property
