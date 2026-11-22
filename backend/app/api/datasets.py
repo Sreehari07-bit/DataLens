@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.schemas import DatasetDetail, DatasetOut
+from app.api.schemas import DatasetDetail, DatasetOut, OverrideIn
 from app.core.config import settings
-from app.data_engine import loader, profiler
-from app.database.models import Dataset
+from app.data_engine import loader, profiler, semantic
+from app.database.models import ColumnOverride, Dataset
 from app.database.session import get_db
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
@@ -26,6 +26,38 @@ def _load_original(ds: Dataset) -> pd.DataFrame:
     if not path.is_file():
         raise HTTPException(status_code=410, detail="Original file is no longer available.")
     return loader.load_dataframe(path.read_bytes(), "." + ds.file_type)
+
+
+def _find_override(db: Session, dataset_id: str, column: str) -> ColumnOverride | None:
+    return db.scalar(
+        select(ColumnOverride).where(
+            ColumnOverride.dataset_id == dataset_id,
+            ColumnOverride.column_name == column,
+        )
+    )
+
+
+def _understand(db: Session, ds: Dataset, df: pd.DataFrame) -> list[dict]:
+    results = semantic.infer_dataframe(df)
+    overrides = {
+        o.column_name: o.semantic_type
+        for o in db.scalars(select(ColumnOverride).where(ColumnOverride.dataset_id == ds.id))
+    }
+    for r in results:
+        chosen = overrides.get(r["column"])
+        if chosen:
+            r["auto_guess"] = {"semantic_type": r["semantic_type"], "confidence": r["confidence"]}
+            r.update(
+                semantic_type=chosen,
+                confidence=1.0,
+                reasons=["set by user"],
+                suggested_constraints=semantic.CONSTRAINTS.get(chosen, []),
+                needs_review=False,
+                overridden=True,
+            )
+        else:
+            r["overridden"] = False
+    return results
 
 
 @router.post("/upload", response_model=DatasetOut, status_code=201)
@@ -74,3 +106,39 @@ def get_dataset(dataset_id: str, db: Session = Depends(get_db)) -> dict:
 def get_profile(dataset_id: str, db: Session = Depends(get_db)) -> dict:
     ds = _get_or_404(db, dataset_id)
     return profiler.profile_dataframe(_load_original(ds))
+
+
+@router.get("/{dataset_id}/understanding")
+def get_understanding(dataset_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    ds = _get_or_404(db, dataset_id)
+    return _understand(db, ds, _load_original(ds))
+
+
+@router.put("/{dataset_id}/understanding")
+def set_override(dataset_id: str, body: OverrideIn, db: Session = Depends(get_db)) -> dict:
+    ds = _get_or_404(db, dataset_id)
+    df = _load_original(ds)
+    if body.column not in df.columns:
+        raise HTTPException(status_code=404, detail="Column not found.")
+    if body.semantic_type not in semantic.CONSTRAINTS:
+        allowed = ", ".join(sorted(semantic.CONSTRAINTS))
+        raise HTTPException(status_code=422, detail=f"Unknown type. Allowed: {allowed}")
+    row = _find_override(db, ds.id, body.column)
+    if row:
+        row.semantic_type = body.semantic_type
+    else:
+        db.add(ColumnOverride(
+            dataset_id=ds.id, column_name=body.column, semantic_type=body.semantic_type
+        ))
+    db.commit()
+    return next(r for r in _understand(db, ds, df) if r["column"] == body.column)
+
+
+@router.delete("/{dataset_id}/understanding", status_code=204)
+def clear_override(dataset_id: str, column: str, db: Session = Depends(get_db)) -> None:
+    ds = _get_or_404(db, dataset_id)
+    row = _find_override(db, ds.id, column)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No override for that column.")
+    db.delete(row)
+    db.commit()
