@@ -78,3 +78,9 @@ def profile_dataframe(df: pd.DataFrame) -> dict:
         "columns": [profile_column(df[c]) for c in df.columns],
         "correlation": correlation_matrix(df),
     }
+def preview_dataframe(df: pd.DataFrame, rows: int = 20) -> dict:
+    head = df.head(rows)
+    return {
+        "columns": list(head.columns),
+        "rows": [[_clean(v) for v in r] for r in head.itertuples(index=False, name=None)],
+    }
