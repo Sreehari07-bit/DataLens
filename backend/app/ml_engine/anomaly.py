@@ -1,5 +1,7 @@
 import pandas as pd
 from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor
+from sklearn.preprocessing import RobustScaler
 
 MIN_VALUES = 5
 
@@ -120,6 +122,38 @@ def isolation_forest_outliers(
                 "score": round(float(scores[position]), 3),
                 "method": "isolation_forest",
                 "reason": _explain_row(row, medians, scales),
+            })
+    flagged.sort(key=lambda f: f["score"], reverse=True)
+    return flagged
+def lof_outliers(
+    df: pd.DataFrame,
+    columns: list[str] | None = None,
+    n_neighbors: int = 20,
+    contamination: float = 0.01,
+) -> list[dict]:
+    cols = columns if columns is not None else _numeric_columns(df)
+    if not cols:
+        return []
+    data = df[cols].dropna()
+    if len(data) < MIN_ROWS_ML:
+        return []
+    k = min(n_neighbors, len(data) - 1)
+    scaled = RobustScaler().fit_transform(data)
+    model = LocalOutlierFactor(n_neighbors=k, contamination=contamination)
+    labels = model.fit_predict(scaled)
+    scores = -model.negative_outlier_factor_
+    medians = data.median()
+    scales = (data.quantile(0.75) - data.quantile(0.25)) / 1.349
+    flagged = []
+    for position, (idx, row) in enumerate(data.iterrows()):
+        if labels[position] == -1:
+            flagged.append({
+                "row": int(idx),
+                "values": {c: float(row[c]) for c in cols},
+                "score": round(float(scores[position]), 3),
+                "method": "lof",
+                "reason": (f"{scores[position]:.2f}x less dense than its {k} nearest neighbours; "
+                           + _explain_row(row, medians, scales)),
             })
     flagged.sort(key=lambda f: f["score"], reverse=True)
     return flagged
