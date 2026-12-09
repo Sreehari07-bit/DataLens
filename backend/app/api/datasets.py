@@ -7,12 +7,13 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import DatasetDetail, DatasetOut, OverrideIn
 from app.core.config import settings
-from app.data_engine import loader, profiler, semantic
+from app.data_engine import duplicates, loader, profiler, semantic
 from app.database.models import ColumnOverride, Dataset
 from app.database.session import get_db
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
+NEAR_DUPLICATE_TYPES = {"person_name", "geographic", "category"}
 
 def _get_or_404(db: Session, dataset_id: str) -> Dataset:
     ds = db.get(Dataset, dataset_id)
@@ -113,6 +114,23 @@ def get_understanding(dataset_id: str, db: Session = Depends(get_db)) -> list[di
     ds = _get_or_404(db, dataset_id)
     return _understand(db, ds, _load_original(ds))
 
+
+@router.get("/{dataset_id}/duplicates")
+def get_duplicates(dataset_id: str, db: Session = Depends(get_db)) -> dict:
+    ds = _get_or_404(db, dataset_id)
+    df = _load_original(ds)
+    types = {r["column"]: r["semantic_type"] for r in _understand(db, ds, df)}
+
+    compare_columns = [c for c in df.columns if types.get(str(c)) != "identifier"]
+    text_columns = [c for c in df.columns if types.get(str(c)) in NEAR_DUPLICATE_TYPES]
+
+    return {
+        "exact": duplicates.exact_duplicates(df, columns=compare_columns),
+        "near": {
+            str(c): duplicates.near_duplicates(df[c].drop_duplicates())
+            for c in text_columns
+        },
+    }
 
 @router.put("/{dataset_id}/understanding")
 def set_override(dataset_id: str, body: OverrideIn, db: Session = Depends(get_db)) -> dict:
