@@ -7,13 +7,15 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import DatasetDetail, DatasetOut, OverrideIn
 from app.core.config import settings
-from app.data_engine import duplicates, loader, profiler, semantic
+from app.data_engine import corrections, duplicates, imputation, loader, profiler, semantic
 from app.database.models import ColumnOverride, Dataset
 from app.database.session import get_db
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
 NEAR_DUPLICATE_TYPES = {"person_name", "geographic", "category"}
+
+CORRECTION_TYPES = {"geographic", "category"}
 
 def _get_or_404(db: Session, dataset_id: str) -> Dataset:
     ds = db.get(Dataset, dataset_id)
@@ -131,6 +133,26 @@ def get_duplicates(dataset_id: str, db: Session = Depends(get_db)) -> dict:
             for c in text_columns
         },
     }
+
+@router.get("/{dataset_id}/cleaning-suggestions")
+def get_cleaning_suggestions(dataset_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    ds = _get_or_404(db, dataset_id)
+    df = _load_original(ds)
+    understood = _understand(db, ds, df)
+
+    results = []
+    for column, info in zip(df.columns, understood):
+        series = df[column]
+        kind = info["semantic_type"]
+        results.append({
+            "column": info["column"],
+            "semantic_type": kind,
+            "imputation": imputation.suggest_imputation(series, kind),
+            "corrections": (
+                corrections.suggest_corrections(series) if kind in CORRECTION_TYPES else []
+            ),
+        })
+    return results
 
 @router.put("/{dataset_id}/understanding")
 def set_override(dataset_id: str, body: OverrideIn, db: Session = Depends(get_db)) -> dict:
