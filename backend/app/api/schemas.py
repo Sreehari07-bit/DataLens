@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,3 +23,9 @@ class DatasetDetail(DatasetOut):
 class OverrideIn(BaseModel):
     column: str
     semantic_type: str
+
+class FeedbackIn(BaseModel):
+    dataset_id: str
+    column: str
+    kind: Literal["anomaly", "duplicate", "imputation", "correction"]
+    decision: Literal["accepted", "rejected"]

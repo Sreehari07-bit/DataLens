@@ -4,12 +4,13 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
+from app.api.feedback import load_summary
 from app.api.schemas import DatasetDetail, DatasetOut, OverrideIn
 from app.core.config import settings
 from app.data_engine import corrections, duplicates, imputation, loader, profiler, semantic
 from app.database.models import ColumnOverride, Dataset
 from app.database.session import get_db
+from app.feedback import ranking
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
@@ -151,7 +152,12 @@ def get_cleaning_suggestions(dataset_id: str, db: Session = Depends(get_db)) -> 
             "corrections": (
                 corrections.suggest_corrections(series) if kind in CORRECTION_TYPES else []
             ),
-        })
+                })
+
+    summary = load_summary(db)
+    for item in results:
+        item["priority"] = ranking.priority(item, summary)
+    results.sort(key=lambda item: item["priority"], reverse=True)
     return results
 
 @router.put("/{dataset_id}/understanding")
