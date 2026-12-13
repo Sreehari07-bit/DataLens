@@ -24,8 +24,14 @@ class OverrideIn(BaseModel):
     column: str
     semantic_type: str
 
+
 class FeedbackIn(BaseModel):
     dataset_id: str
     column: str
     kind: Literal["anomaly", "duplicate", "imputation", "correction"]
     decision: Literal["accepted", "rejected"]
+
+
+class ActionIn(BaseModel):
+    kind: Literal["impute", "correct", "drop_duplicates"]
+    params: dict[str, Any] = {}
